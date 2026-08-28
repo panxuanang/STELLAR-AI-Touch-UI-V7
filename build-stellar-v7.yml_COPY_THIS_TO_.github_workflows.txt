@@ -1,0 +1,109 @@
+name: Build STELLAR AI Touch UI V7
+
+"on":
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "78/xiaozhi-esp32 branch, tag, or commit (first run: main)"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Waveshare ESP32-S3-Touch-LCD-3.5
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.2
+
+    steps:
+      - name: Checkout STELLAR overlay project
+        uses: actions/checkout@v5
+        with:
+          path: stellar-overlay
+
+      - name: Checkout xiaozhi-esp32
+        uses: actions/checkout@v5
+        with:
+          repository: 78/xiaozhi-esp32
+          ref: ${{ inputs.upstream_ref }}
+          fetch-depth: 1
+          path: xiaozhi-src
+
+      - name: Apply STELLAR AI Touch UI V7
+        shell: bash
+        run: |
+          python stellar-overlay/scripts/apply_mods.py \
+            --source xiaozhi-src \
+            --overlay stellar-overlay/overlay
+          python stellar-overlay/scripts/prepare_secret_config.py xiaozhi-src
+
+      - name: Verify V7 critical fixes
+        shell: bash
+        run: |
+          set -e
+          BOARD=xiaozhi-src/main/boards/waveshare/esp32-s3-touch-lcd-3.5
+          UI=xiaozhi-src/main/display/stellar/stellar_display.cc
+          TODO=xiaozhi-src/main/display/stellar/stellar_todo.cc
+          CMAKE=xiaozhi-src/main/CMakeLists.txt
+
+          grep -q 'new StellarDisplay(' "$BOARD/esp32-s3-touch-lcd-3.5.cc"
+          grep -q 'StellarTodoStore::RegisterMcpTools(mcp_server)' "$BOARD/esp32-s3-touch-lcd-3.5.cc"
+          grep -q 'CONFIG_USE_WECHAT_MESSAGE_STYLE=n' "$BOARD/config.json"
+          ! grep -q 'CONFIG_USE_WECHAT_MESSAGE_STYLE=y' "$BOARD/config.json"
+
+          grep -q 'Boot invariant: desktop MUST be the visible default page' "$UI"
+          grep -q 'std::strcmp(role, "system") == 0' "$UI"
+          grep -q 'HomeEventCallback' "$UI"
+          grep -q 'Bottom: one long conversation entry' "$UI"
+          grep -q 'lv_obj_set_pos(bottom_hit, 18, 276)' "$UI"
+          grep -q 'MakeLabel(home_layer_, "今日待办"' "$UI"
+          grep -q 'kScrollDelayMs = 2000' "$UI"
+          grep -q 'kScrollMsPerPixel = 120' "$UI"
+          ! grep -q '查看邮件' "$UI"
+          ! grep -q '项目会议' "$UI"
+          ! grep -q '休息放松' "$UI"
+
+          grep -q 'self.stellar.todo.add' "$TODO"
+          grep -q 'self.stellar.todo.remove' "$TODO"
+          grep -q 'entry.due <= now' "$TODO"
+          grep -q 'font_noto_sans_basic_16_4' "$CMAKE"
+
+      - name: Build merged firmware
+        shell: bash
+        working-directory: xiaozhi-src
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py waveshare/esp32-s3-touch-lcd-3.5 \
+            --name esp32-s3-touch-lcd-3.5
+
+      - name: Package BIN files
+        shell: bash
+        run: |
+          test -s xiaozhi-src/build/merged-binary.bin
+          mkdir -p stellar-overlay/dist
+          cp xiaozhi-src/build/merged-binary.bin stellar-overlay/dist/merged-binary.bin
+          cp xiaozhi-src/build/merged-binary.bin \
+            stellar-overlay/dist/STELLAR_AI_Touch_UI_V7_merged-binary.bin
+          sha256sum stellar-overlay/dist/merged-binary.bin \
+            > stellar-overlay/dist/SHA256SUMS.txt
+          printf 'STELLAR AI Touch UI V7\n' > stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Board: waveshare/esp32-s3-touch-lcd-3.5\n' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Upstream ref: %s\n' '${{ inputs.upstream_ref }}' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Upstream commit: %s\n' "$(git -C xiaozhi-src rev-parse HEAD)" >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'ESP-IDF image: espressif/idf:v6.0.2\n' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Boot: desktop is default; system startup messages cannot open chat\n' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Todo: MCP voice add/remove/list/clear + NVS persistence + expiry cleanup\n' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Chat: fixed large reading panel + Return Home + delayed auto-return\n' >> stellar-overlay/dist/BUILD_INFO.txt
+          printf 'Scroll: 2000ms delay, 120ms/pixel, one-way, no repeat\n' >> stellar-overlay/dist/BUILD_INFO.txt
+
+      - name: Upload merged BIN artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: STELLAR_AI_Touch_UI_V7_${{ github.run_number }}
+          path: stellar-overlay/dist/*
+          if-no-files-found: error
+          retention-days: 30

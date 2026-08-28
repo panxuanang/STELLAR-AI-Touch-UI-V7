@@ -1,0 +1,11 @@
+星语伴侣 Touch UI V7 上传/编译：
+
+1. 解压 ZIP。
+2. 上传 stellar-ai-touch-ui-v7 文件夹内部全部内容到 GitHub 仓库根目录。
+3. .github 如果无法上传：
+   GitHub -> Add file -> Create new file
+   文件名填：.github/workflows/build-stellar-v7.yml
+   再复制 build-stellar-v7.yml_COPY_THIS_TO_.github_workflows.txt 全部内容。
+4. Actions -> Build STELLAR AI Touch UI V7 -> Run workflow。
+5. upstream_ref 保持 main。
+6. 成功后下载 Artifact，烧录 merged-binary.bin。
